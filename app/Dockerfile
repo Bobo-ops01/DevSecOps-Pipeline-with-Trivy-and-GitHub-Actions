@@ -1,5 +1,11 @@
 FROM python:3.12-slim
 
+# Apply current Debian security updates, including fixes for OS packages
+# inherited from the base image.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
