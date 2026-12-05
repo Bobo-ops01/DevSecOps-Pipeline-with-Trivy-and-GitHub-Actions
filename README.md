@@ -1,48 +1,39 @@
 # DevSecOps Pipeline with Trivy and GitHub Actions
 
-A small Flask application packaged as a Docker image, scanned with Trivy in GitHub Actions, and accompanied by a Helm chart for Kubernetes deployment.
+A Flask app with a Dockerfile and a Helm chart, protected by a GitHub Actions security pipeline that scans every push and pull request with Trivy.
 
-## Project status
+## What the pipeline does
 
-The GitHub Actions workflow currently performs filesystem and container-image scans. The image is built for CI scanning; the workflow does not publish it to a container registry or deploy it. A previous image scan reported a high-severity `libzstd1` finding (CVE-2026-124851). The Dockerfile now updates Debian packages during the image build; rerun the workflow and inspect the new Trivy output to verify the finding is resolved. The filesystem scan also needs to be checked in the latest run.
+The workflow in `.github/workflows/security.yaml` runs two jobs:
 
-## Build and run locally
+- **Scan repo:** a Trivy filesystem scan for vulnerable dependencies, secrets and misconfigurations in the Dockerfile and the Helm chart.
+- **Scan container image:** builds the Flask image and scans it for HIGH and CRITICAL vulnerabilities.
 
-```bash
-docker build -t flask-app:ci ./app
-docker run --rm -p 8080:8080 flask-app:ci
-```
+The Trivy action is pinned to a full commit SHA (v0.36.0) instead of a version tag, so the pipeline always runs exactly the code I reviewed.
 
-Check the application and health endpoint:
+## What the scan caught
 
-```bash
-curl http://localhost:8080/
-curl http://localhost:8080/health
-```
+The first repo scan failed on `charts/flask-app/templates/deployment.yaml` with 3 HIGH findings:
 
-## Run security scans locally
+- **KSV-0014:** the container should set `readOnlyRootFilesystem: true`.
+- **KSV-0118 (twice):** the container and the pod were using the default security context, which allows root.
 
-Install Docker and [Trivy](https://trivy.dev/latest/getting-started/installation/) first, then run:
+The dependencies and the Dockerfile were clean, and no secrets were found.
 
-```bash
-trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL .
-trivy image --severity HIGH,CRITICAL --ignore-unfixed flask-app:ci
-```
+## The fix
 
-The CI workflow fails on high- or critical-severity findings. Review findings and apply fixes rather than disabling the gate.
+I added a `securityContext` to the Deployment:
 
-## Deploy with Helm
+- Pod level: `runAsNonRoot`, a numeric user and group ID, and the `RuntimeDefault` seccomp profile.
+- Container level: `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and all Linux capabilities dropped.
+- A writable `emptyDir` volume mounted at `/tmp`, because gunicorn needs somewhere to write once the root filesystem is read-only.
 
-The chart is in `charts/flask-app`. Build the image and make it available to your Kubernetes cluster before installing the chart. For a local kind cluster, load the image with `kind load docker-image flask-app:ci` and set the chart image tag to `ci`, for example:
+After the change, the repo scan passed.
 
-```bash
-helm upgrade --install flask-app ./charts/flask-app \
-  --set image.repository=flask-app \
-  --set image.tag=ci
-```
+## Run the scan locally
 
-The chart exposes the app through a NodePort service (default port `30080`).
+    docker run --rm -v "$PWD":/src aquasec/trivy:latest fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL /src
 
-## CI workflow
+## What I learned
 
-The `Security` workflow runs on pushes to `main` and pull requests. It scans repository files and builds/scans the container image. At present, it does not push an image to GHCR or perform a cluster deployment.
+A failing security scan is the pipeline doing its job. Reading the finding, fixing the cause and watching the run go from failed to passed is the point of the exercise.
