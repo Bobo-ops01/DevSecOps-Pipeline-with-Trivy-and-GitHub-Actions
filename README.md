@@ -22,6 +22,8 @@ The dependencies and the Dockerfile were clean, and no secrets were found.
 
 ## The fix
 
+![GitHub Actions runs: the earlier run failed on the Helm findings, and the run after the fix passed](docs/images/pipeline-fail-then-pass.png)
+
 I added a `securityContext` to the Deployment:
 
 - Pod level: `runAsNonRoot`, a numeric user and group ID, and the `RuntimeDefault` seccomp profile.
